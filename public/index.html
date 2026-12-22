@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>AURORA AR v8.1 — Planetário, Constelações &amp; Mãos AR</title>
+  <link rel="stylesheet" href="./styles.css?v=8.1" />
+</head>
+<body>
+  <div id="ar-viewport" class="viewport">
+    <!-- Feed de câmara real WebRTC (visível apenas em modo Câmara) -->
+    <video id="camera-video" class="camera-video" playsinline muted autoplay hidden></video>
+
+    <!-- Motor 3D WebGL2 PBR + Bloom -->
+    <canvas id="gl-canvas" class="gl-canvas" aria-hidden="true"></canvas>
+
+    <!-- Camada vetorial HUD (Régua AR, retículo, etiquetas 3D e fallback 2D) -->
+    <canvas id="ar-canvas" class="ar-canvas" aria-label="Área interativa de Realidade Aumentada"></canvas>
+
+    <!-- Barra Superior -->
+    <header class="hud-top">
+      <div class="brand-pill">
+        <span class="status-dot" id="sync-dot" title="Estado da sincronização"></span>
+        <div>
+          <strong class="brand-title">AURORA AR <span class="ver-tag">v8.1</span></strong>
+          <span class="brand-sub" id="mode-status">WebGL2 PBR • Planetário 3D</span>
+        </div>
+        <span class="light-probe-swatch" id="probe-swatch" title="Cor ambiente detetada pela câmara" hidden></span>
+      </div>
+
+      <div class="top-actions" role="toolbar" aria-label="Modos de Realidade Aumentada">
+        <button id="btn-tour" class="btn-chip" type="button" title="Iniciar viagem noturna guiada entre planetas e constelações">
+          <span class="chip-ico">➤</span><span>Tour Guiado</span>
+        </button>
+        <button id="btn-mission" class="btn-chip" type="button" title="Missão interativa: encontra estrelas e planetas no céu 3D">
+          <span class="chip-ico">⌖</span><span>Missão</span>
+        </button>
+        <button id="btn-meteors" class="btn-chip" type="button" title="Disparar chuva de meteoros (Perseidas)">
+          <span class="chip-ico">☄</span><span>Meteoros</span>
+        </button>
+        <button id="btn-quiz" class="btn-chip" type="button" title="Abrir mini-quiz interativo sobre o céu">
+          <span class="chip-ico">?</span><span>Quiz</span>
+        </button>
+        <button id="btn-cinema" class="btn-chip" type="button" title="Ativar órbita cinematográfica automática">
+          <span class="chip-ico">✦</span><span>Cinema</span>
+        </button>
+        <button id="btn-hands" class="btn-chip" type="button" title="Controlar planetas e constelações com as mãos pela webcam (MediaPipe local)">
+          <span class="chip-ico">✋</span><span>Mãos AR</span>
+        </button>
+        <button id="btn-camera" class="btn-chip" type="button" title="Ativar ou desativar a câmara real">
+          <span class="chip-ico">◉</span><span>Câmara AR</span>
+        </button>
+        <button id="btn-gyro" class="btn-chip" type="button" title="Usar giroscópio do dispositivo">
+          <span class="chip-ico">◎</span><span>Giroscópio</span>
+        </button>
+        <button id="btn-marker" class="btn-chip" type="button" title="Abrir marcador fiducial AR imprimível">
+          <span class="chip-ico">⊞</span><span>Marcador</span>
+        </button>
+        <button id="btn-gallery" class="btn-chip" type="button" title="Ver capturas guardadas">
+          <span class="chip-ico">◫</span><span>Galeria</span>
+          <span id="gallery-count" class="badge">0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Painel Esquerdo: Observatório (Planetas & Constelações) -->
+    <aside id="solar-panel" class="solar-panel" aria-label="Observatório de Planetas e Constelações">
+      <div class="inspector-head">
+        <div>
+          <span class="kicker" id="obs-kicker">OBSERVATÓRIO HELIOCÊNTRICO</span>
+          <h2 id="solar-focus-title">Vista Geral</h2>
+        </div>
+        <button id="btn-solar-wide" class="icon-btn" type="button" title="Voltar à vista geral">⌂</button>
+      </div>
+
+      <div class="segmented obs-tabs" role="tablist" aria-label="Modo do observatório">
+        <button type="button" role="tab" id="tab-planets" class="seg-btn active" aria-selected="true">Planetas</button>
+        <button type="button" role="tab" id="tab-constellations" class="seg-btn" aria-selected="false">Constelações</button>
+      </div>
+
+      <div id="obs-planets-view" class="obs-view">
+        <div id="solar-chips" class="solar-chips" role="group" aria-label="Focar corpo celeste"></div>
+        <div id="solar-telemetry" class="solar-telemetry" hidden></div>
+      </div>
+
+      <div id="obs-const-view" class="obs-view" hidden>
+        <div id="const-chips" class="solar-chips" role="group" aria-label="Escolher constelação"></div>
+
+        <div class="const-controls">
+          <label class="slider-row">
+            <span>Profundidade 3D (a.l.) <strong id="val-depth3d">0%</strong></span>
+            <input id="sl-depth3d" type="range" min="0" max="100" step="1" value="0" />
+          </label>
+          <div class="toggle-grid">
+            <button id="btn-const-art" class="mini-toggle active" type="button">Silhueta</button>
+            <button id="btn-const-lines" class="mini-toggle active" type="button">Linhas</button>
+            <button id="btn-const-show" class="mini-toggle active toggle-span" type="button">Constelações no Céu Geral</button>
+          </div>
+        </div>
+
+        <div id="const-story" class="const-story" hidden></div>
+      </div>
+    </aside>
+
+    <!-- Painel Lateral de Inspeção -->
+    <aside id="inspector" class="inspector" aria-label="Inspetor de objeto AR">
+      <div class="inspector-head">
+        <div>
+          <span class="kicker">ÂNCORA SELECIONADA</span>
+          <h2 id="insp-title">Sistema Solar</h2>
+        </div>
+        <button id="btn-toggle-inspector" class="icon-btn" type="button" title="Recolher ou expandir inspetor" aria-label="Alternar inspetor">−</button>
+      </div>
+
+      <div class="inspector-body" id="inspector-body">
+        <label class="field-label" for="insp-label">Etiqueta</label>
+        <input id="insp-label" class="text-input" type="text" maxlength="48" placeholder="Nome da âncora" />
+
+        <div class="segmented" role="group" aria-label="Modo de renderização">
+          <button type="button" data-render="solid" class="seg-btn active">Sólido</button>
+          <button type="button" data-render="hologram" class="seg-btn">Raio-X</button>
+          <button type="button" data-render="exploded" class="seg-btn">Explodido</button>
+        </div>
+
+        <label class="slider-row">
+          <span>Escala <strong id="val-scale">1.00×</strong></span>
+          <input id="sl-scale" type="range" min="0.4" max="2.2" step="0.05" value="1" />
+        </label>
+
+        <label class="slider-row">
+          <span>Rotação Y <strong id="val-rot">20°</strong></span>
+          <input id="sl-rot" type="range" min="-180" max="180" step="1" value="20" />
+        </label>
+
+        <label class="slider-row">
+          <span>Vista Explodida <strong id="val-explode">0%</strong></span>
+          <input id="sl-explode" type="range" min="0" max="100" step="1" value="0" />
+        </label>
+
+        <div id="solar-controls" class="solar-controls">
+          <label class="slider-row">
+            <span>Tempo Orbital <strong id="val-speed">1.0×</strong></span>
+            <input id="sl-speed" type="range" min="-4" max="8" step="0.2" value="1" />
+          </label>
+          <div class="toggle-grid">
+            <button id="btn-opt-orbits" class="mini-toggle active" type="button">Órbitas</button>
+            <button id="btn-opt-belts" class="mini-toggle active" type="button">Cinturas</button>
+            <button id="btn-opt-moons" class="mini-toggle active" type="button">Luas</button>
+            <button id="btn-opt-comets" class="mini-toggle active" type="button">Cometas</button>
+            <button id="btn-opt-gravity" class="mini-toggle active" type="button">Poço Grav.</button>
+            <button id="btn-opt-helio" class="mini-toggle" type="button">Heliosfera</button>
+            <button id="btn-compare-sizes" class="mini-toggle toggle-span" type="button">Comparar Tamanhos (Escala)</button>
+            <button id="btn-solar-poster" class="mini-toggle toggle-span" type="button">🖼 Poster HD do Sistema Solar</button>
+          </div>
+          <div class="time-machine">
+            <div class="time-machine-head">
+              <label class="field-label" for="input-ephem-date">Máquina do Tempo (J2000)</label>
+              <button id="btn-ephem-resume" class="tiny-link-btn" type="button" title="Retomar simulação orbital normal">1× Tempo</button>
+            </div>
+            <input id="input-ephem-date" class="text-input date-input" type="date" />
+            <div class="preset-chips" id="ephem-presets"></div>
+            <div id="ephem-status" class="ephem-status">Modo: Simulação orbital livre</div>
+          </div>
+        </div>
+
+        <div class="segmented" role="group" aria-label="Ambiente de iluminação">
+          <button type="button" data-mood="cosmos" class="seg-btn active">Cósmico</button>
+          <button type="button" data-mood="cyber" class="seg-btn">Ciano</button>
+          <button type="button" data-mood="aurora" class="seg-btn">Aurora</button>
+        </div>
+
+        <div class="toggle-grid">
+          <button id="btn-callouts" class="mini-toggle active" type="button">Etiquetas 3D</button>
+          <button id="btn-grid" class="mini-toggle active" type="button">Grelha Plano</button>
+          <button id="btn-pause" class="mini-toggle" type="button">Pausar</button>
+          <button id="btn-audio" class="mini-toggle active" type="button">SFX</button>
+          <button id="btn-ambience" class="mini-toggle toggle-span" type="button">Som Ambiente Espacial</button>
+        </div>
+
+        <div class="inspector-footer">
+          <button id="btn-reset-cam" class="btn-ghost" type="button">Centrar câmara</button>
+          <button id="btn-delete-anchor" class="btn-danger" type="button">Remover</button>
+        </div>
+
+        <div class="telemetry-strip">
+          <span id="tel-fps">-- FPS</span>
+          <span id="tel-anchors">1 âncora</span>
+          <span id="tel-mode">Local</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Barra Inferior (Ferramentas e Catálogo) -->
+    <nav class="hud-bottom" aria-label="Ferramentas e catálogo de modelos AR">
+      <div class="tool-group">
+        <button class="tool-btn active" data-tool="orbit" type="button" title="Rodar câmara e mover/selecionar âncoras">
+          <span>↻</span><small>Explorar</small>
+        </button>
+        <button class="tool-btn" data-tool="place" type="button" title="Tocar no plano para ancorar o modelo escolhido">
+          <span>＋</span><small>Ancorar</small>
+        </button>
+        <button class="tool-btn" data-tool="ruler" type="button" title="Medir distância real no plano entre dois pontos">
+          <span>↔</span><small>Régua</small>
+        </button>
+        <button id="btn-clear-ruler" class="tool-btn" type="button" title="Limpar todas as medições" hidden>
+          <span>✕</span><small>Limpar</small>
+        </button>
+      </div>
+
+      <div class="divider-v" aria-hidden="true"></div>
+
+      <div class="model-group" id="model-group" aria-label="Modelos 3D">
+        <button class="model-btn active" data-model="solar" type="button">Solar</button>
+        <button class="model-btn" data-model="dna" type="button">DNA</button>
+        <button class="model-btn" data-model="pavilion" type="button">Pavilhão</button>
+        <button class="model-btn" data-model="crystal" type="button">Armilar</button>
+      </div>
+
+      <div class="divider-v" aria-hidden="true"></div>
+
+      <button id="btn-capture" class="capture-btn" type="button" title="Capturar fotografia AR (composita câmara + 3D)">
+        <span class="shutter-ring"></span>
+      </button>
+    </nav>
+
+    <!-- Cursor Virtual de Mão ("Rato no Ar" com anel de clique automático Dwell) -->
+    <div id="hand-cursor" class="hand-cursor" hidden aria-hidden="true">
+      <svg class="hand-dwell-svg" viewBox="0 0 44 44" width="44" height="44">
+        <circle id="hand-dwell-ring" cx="22" cy="22" r="19" fill="none" stroke="#fbbf24" stroke-width="3" stroke-dasharray="119.38" stroke-dashoffset="119.38" stroke-linecap="round" />
+      </svg>
+      <span class="hand-cursor-core"></span>
+      <span id="hand-cursor-label" class="hand-cursor-label" hidden></span>
+    </div>
+
+    <!-- Painel Flutuante de Mãos AR (PiP espelhado + legenda de gestos) -->
+    <div id="hands-hud" class="hands-hud" hidden>
+      <video id="hands-pip-video" class="hands-pip-video" playsinline muted autoplay></video>
+      <div class="hands-hud-info">
+        <span class="hands-status" id="hands-status">A procurar mão...</span>
+        <span class="hands-legend">👋 Swipe: Trocar • ☝️ Parar: Clica só • ✌️ Paz: Modo • 🤏 Pinça: Rodar • 👐 2 mãos: Zoom</span>
+      </div>
+    </div>
+
+    <!-- Cartão Cinematográfico do Tour Guiado -->
+    <section id="tour-hud" class="tour-hud" aria-label="Controlos do Tour Guiado" hidden>
+      <div class="tour-hud-top">
+        <div class="tour-kicker-row">
+          <span class="tour-step" id="tour-step">PARAGEM 1 / 11</span>
+          <span class="tour-badge" id="tour-badge">Planeta</span>
+        </div>
+        <button id="btn-tour-close" class="icon-btn" type="button" title="Sair do Tour Guiado" aria-label="Sair do Tour">✕</button>
+      </div>
+      <h3 id="tour-title" class="tour-title">Terra — Luzes da Noite</h3>
+      <p id="tour-caption" class="tour-caption"></p>
+      <div class="tour-progress-track" aria-hidden="true">
+        <div id="tour-progress-fill" class="tour-progress-fill"></div>
+      </div>
+      <div class="tour-footer">
+        <div id="tour-dots" class="tour-dots" aria-label="Saltar para paragem"></div>
+        <div class="tour-controls">
+          <button id="btn-tour-prev" class="tour-btn" type="button" title="Paragem anterior">‹</button>
+          <button id="btn-tour-pause" class="tour-btn" type="button" title="Pausar ou retomar">⏸</button>
+          <button id="btn-tour-next" class="tour-btn" type="button" title="Próxima paragem">›</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- HUD Flutuante: Missão Interativa "Caça ao Céu" -->
+    <section id="mission-hud" class="mission-hud" aria-label="Missão Caça ao Céu" hidden>
+      <div class="tour-hud-top">
+        <div class="tour-kicker-row">
+          <span class="tour-step" id="mission-step">MISSÃO 1 / 8</span>
+          <span class="tour-badge" id="mission-score">0 pts</span>
+        </div>
+        <button id="btn-mission-close" class="icon-btn" type="button" title="Sair da Missão" aria-label="Fechar Missão">✕</button>
+      </div>
+      <h3 id="mission-prompt" class="tour-title">Encontra a Terra</h3>
+      <p id="mission-feedback" class="tour-caption">Clica diretamente no corpo celeste ou estrela no espaço 3D (rato ou Mãos AR)!</p>
+      <div class="tour-footer">
+        <span id="mission-streak" class="mission-streak">Sequência: 0×</span>
+        <div class="tour-controls">
+          <button id="btn-mission-hint" class="btn-ghost mini-btn" type="button">Dica</button>
+          <button id="btn-mission-skip" class="btn-ghost mini-btn" type="button">Saltar</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Toast de feedback -->
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <!-- Modal: Quiz Interativo "Descobre o Céu" -->
+    <div id="modal-quiz" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="quiz-title">
+        <div class="modal-head">
+          <h3 id="quiz-title">Descobre o Céu • Quiz</h3>
+          <button type="button" class="icon-btn" data-close="modal-quiz" aria-label="Fechar">✕</button>
+        </div>
+        <div id="quiz-body" class="quiz-body"></div>
+      </div>
+    </div>
+
+    <!-- Modal: Marcador Fiducial AR Imprimível -->
+    <div id="modal-marker" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="marker-title">
+        <div class="modal-head">
+          <h3 id="marker-title">Marcador Fiducial AURORA AR</h3>
+          <button type="button" class="icon-btn" data-close="modal-marker" aria-label="Fechar">✕</button>
+        </div>
+        <p class="modal-text">
+          Padrão fiducial de alto contraste (matriz binária 6×6) para calibração e demonstrações presenciais com impressão A5/A4.
+        </p>
+        <div class="marker-preview">
+          <svg id="fiducial-svg" viewBox="0 0 240 240" width="210" height="210" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Marcador fiducial binário">
+            <rect x="0" y="0" width="240" height="240" fill="#ffffff" />
+            <rect x="20" y="20" width="200" height="200" fill="#0f172a" />
+            <rect x="52" y="52" width="136" height="136" fill="#ffffff" />
+            <!-- Código assimétrico 6x6 -->
+            <rect x="52" y="52" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="74.6" y="52" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="119.8" y="52" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="165" y="52" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="74.6" y="74.6" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="142.4" y="74.6" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="52" y="97.2" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="97.2" y="97.2" width="45.2" height="45.2" fill="#0f172a" />
+            <rect x="165" y="97.2" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="74.6" y="119.8" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="142.4" y="142.4" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="52" y="165" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="97.2" y="165" width="22.6" height="22.6" fill="#0f172a" />
+            <rect x="142.4" y="165" width="45.2" height="22.6" fill="#0f172a" />
+            <text x="120" y="233" text-anchor="middle" font-family="monospace" font-size="11" fill="#0f172a" font-weight="700">AURORA-AR • ID #042</text>
+          </svg>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-download-marker" class="btn-primary" type="button">Descarregar SVG</button>
+          <a class="btn-ghost" href="/docs/RELATORIO_AR.md" target="_blank" rel="noopener">Abrir Relatório Técnico</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Drawer: Galeria de Capturas AR -->
+    <div id="modal-gallery" class="modal-backdrop" hidden>
+      <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="gallery-title">
+        <div class="modal-head">
+          <h3 id="gallery-title">Galeria de Capturas AR</h3>
+          <button type="button" class="icon-btn" data-close="modal-gallery" aria-label="Fechar">✕</button>
+        </div>
+        <div id="gallery-grid" class="gallery-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js?v=8.1"></script>
+</body>
+</html>

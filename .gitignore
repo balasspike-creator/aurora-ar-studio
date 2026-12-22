@@ -1,0 +1,13 @@
+# Dependências locais
+node_modules/
+
+# Estado e capturas pessoais do servidor local
+data/
+
+# Ficheiros de sistema e editores
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.env
+.env.*
